@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quiz Master - Scorebord</title>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,system-ui,sans-serif;background:#0f172a radial-gradient(circle at top left,#1e1b4b,transparent 60%);color:#f8fafc;min-height:100vh}
+#app{max-width:28rem;margin:auto;padding:20px 16px 110px}
+h1{font-size:1.4rem}h2{font-size:1rem;margin:16px 0 10px}
+header,.row{display:flex;align-items:center;gap:12px}
+header{justify-content:space-between;margin-bottom:18px}
+button,.btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px 14px;background:#334155;color:#f8fafc;cursor:pointer;text-align:center;touch-action:manipulation}
+button:active{transform:scale(.96)}button:disabled{opacity:.4}
+input[type=text],input[type=number]{font:inherit;font-size:16px;width:100%;padding:12px;border-radius:12px;border:1px solid #475569;background:#020617;color:#fff}
+.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:14px;margin-bottom:10px}
+.av{width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none;display:flex;align-items:center;justify-content:center;font-weight:800}
+.name{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.score{font-size:1.7rem;font-weight:800;color:#67e8f9}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.min{background:#4c1d2f;color:#fda4af}.plus{background:#064e3b;color:#6ee7b7}.main{background:#7c3aed}
+.wide{width:100%;margin-top:10px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#020617}
+.bar>*{display:flex;gap:8px;max-width:26rem;margin:auto}.bar button{flex:1}
+#podium{display:flex;align-items:flex-end;gap:8px;margin-top:30px}
+.spot{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px}
+.spot .name{flex:none;max-width:100%}
+.block{width:100%;border-radius:14px 14px 0 0;text-align:center;padding-top:10px;font-size:1.8rem;font-weight:900;color:#0f172a}
+.modal{position:fixed;inset:0;background:#020617cc;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal .card{width:100%;max-width:20rem}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><div><h1>💡 Quiz Master</h1><small id="sub"></small></div>
+    <button id="back" onclick="show('setup')">Spelers</button></header>
+
+  <main id="setup">
+    <div class="card">
+      <div class="row">
+        <label class="btn" id="photoLabel">📷<input type="file" id="photo" accept="image/*" hidden onchange="loadPhoto(this)"></label>
+        <input type="text" id="name" placeholder="Naam van speler..." maxlength="24" onkeydown="if(event.key==='Enter')addPlayer()">
+      </div>
+      <button class="main wide" onclick="addPlayer()">+ Toevoegen</button>
+    </div>
+    <h2>Deelnemers (<span id="count">0</span>)</h2>
+    <div id="setupList"></div>
+    <button id="clear" class="wide min" onclick="ask('Alle spelers wissen?',clearAll)">Alles wissen</button>
+  </main>
+
+  <main id="play">
+    <button class="wide" id="sort" onclick="toggleSort()" style="margin:0 0 10px"></button>
+    <div id="playList"></div>
+  </main>
+
+  <main id="end">
+    <h2 style="text-align:center">🎉 Einduitslag 🎉</h2>
+    <div id="podium"></div>
+    <div id="rest" style="margin-top:16px"></div>
+    <button class="wide main" onclick="ask('Nieuwe ronde? Alle scores gaan op 0.',newRound)">Nieuwe ronde</button>
+    <button class="wide" onclick="show('play')">Terug naar spel</button>
+    <button class="wide min" onclick="ask('Alle spelers, foto’s en scores wissen?',clearAll)">Nieuw spel</button>
+  </main>
+</div>
+
+<div class="bar" id="setupBar"><div><button class="plus" id="start" onclick="show('play')">Start Quiz →</button></div></div>
+<div class="bar" id="playBar"><div><button id="undo" onclick="undo()">↶ Ongedaan</button><button class="main" onclick="ask('Quiz beëindigen?',finish)">Einde spel</button></div></div>
+
+<div class="modal" id="custom" hidden><div class="card">
+  <h2 id="customTitle"></h2>
+  <input type="number" id="points" placeholder="Bijv. 15 of -5" onkeydown="if(event.key==='Enter')applyCustom()">
+  <div class="grid" style="grid-template-columns:1fr 1fr"><button onclick="$('custom').hidden=true">Annuleer</button><button class="main" onclick="applyCustom()">Toepassen</button></div>
+</div></div>
+
+<div class="modal" id="confirm" hidden><div class="card">
+  <h2 id="question"></h2>
+  <div class="grid" style="grid-template-columns:1fr 1fr"><button onclick="$('confirm').hidden=true">Annuleer</button><button class="main" id="yes">Bevestig</button></div>
+</div></div>
+
+<script>
+const KEY='quiz_master_app_state_v1', COLORS=['#8b5cf6','#0891b2','#059669','#d97706','#e11d48','#4f46e5'];
+const $=id=>document.getElementById(id);
+let state={players:[],currentScreen:'setup',sortByScore:false};
+let photo=null,target=null,history=[],timer;
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.players))state={...state,...s};}catch(e){}
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){alert('Opslaan mislukt. Gebruik eventueel minder foto’s.');}}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const find=id=>state.players.find(p=>p.id===id);
+const sorted=()=>[...state.players].sort((a,b)=>b.score-a.score);
+function avatar(p){
+  if(p.photo)return `<img class="av" src="${p.photo}" alt="">`;
+  const i=state.players.indexOf(p)%COLORS.length;
+  return `<span class="av" style="background:${COLORS[i]}">${esc(p.name.slice(0,2).toUpperCase())}</span>`;
+}
+
+function show(screen){
+  clearTimeout(timer);
+  state.currentScreen=screen;save();
+  ['setup','play','end'].forEach(s=>$(s).hidden=s!==screen);
+  $('setupBar').hidden=screen!=='setup';
+  $('playBar').hidden=screen!=='play';
+  $('back').hidden=screen!=='play';
+  $('sub').textContent={setup:'Spelers instellen',play:'Live scorebord',end:'Einduitslag'}[screen];
+  ({setup:renderSetup,play:renderPlay,end:renderEnd})[screen]();
+  scrollTo(0,0);
+}
+
+function loadPhoto(input){
+  const file=input.files[0];if(!file)return;
+  const img=new Image();
+  img.onload=()=>{
+    const c=document.createElement('canvas'),m=Math.min(img.width,img.height);
+    c.width=c.height=200;
+    c.getContext('2d').drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,200,200);
+    photo=c.toDataURL('image/jpeg',.78);
+    URL.revokeObjectURL(img.src);
+    $('photoLabel').firstChild.textContent='✅';
+  };
+  img.src=URL.createObjectURL(file);
+}
+function addPlayer(){
+  const name=$('name').value.trim();
+  if(!name){$('name').focus();return;}
+  state.players.push({id:'p_'+Date.now(),name,score:0,photo});
+  photo=null;$('name').value='';$('photo').value='';
+  $('photoLabel').firstChild.textContent='📷';
+  save();renderSetup();
+}
+function removePlayer(id){state.players=state.players.filter(p=>p.id!==id);history=[];save();renderSetup();}
+function renderSetup(){
+  const n=state.players.length;
+  $('count').textContent=n;$('start').disabled=!n;$('clear').hidden=!n;
+  $('setupList').innerHTML=state.players.map(p=>`<div class="card row">${avatar(p)}<span class="name">${esc(p.name)}</span><button onclick="removePlayer('${p.id}')">✕</button></div>`).join('')||'<p class="card">Nog geen spelers toegevoegd.</p>';
+}
+
+function renderPlay(){
+  $('sort').textContent=state.sortByScore?'Standaard volgorde':'Sorteer op score';
+  $('undo').disabled=!history.length;
+  $('playList').innerHTML=(state.sortByScore?sorted():state.players).map(p=>`<div class="card">
+    <div class="row">${avatar(p)}<span class="name">${esc(p.name)}</span><span class="score" id="s_${p.id}">${p.score}</span></div>
+    <div class="grid">
+      <button class="min" onclick="addPoints('${p.id}',-1)">-1</button>
+      <button class="plus" onclick="addPoints('${p.id}',1)">+1</button>
+      <button class="main" onclick="openCustom('${p.id}')">Eigen getal</button>
+    </div></div>`).join('');
+}
+function toggleSort(){clearTimeout(timer);state.sortByScore=!state.sortByScore;save();renderPlay();}
+function change(id,delta){
+  const p=find(id);if(!p)return;
+  p.score+=delta;save();
+  $('s_'+id).textContent=p.score;
+  clearTimeout(timer);
+  if(state.sortByScore)timer=setTimeout(renderPlay,2000);
+}
+function addPoints(id,delta){history.push([id,delta]);$('undo').disabled=false;change(id,delta);}
+function undo(){const last=history.pop();if(last)change(last[0],-last[1]);$('undo').disabled=!history.length;}
+function openCustom(id){
+  target=id;$('customTitle').textContent='Punten voor '+find(id).name;
+  $('points').value='';$('custom').hidden=false;$('points').focus();
+}
+function applyCustom(){
+  const v=parseInt($('points').value,10);
+  if(v)addPoints(target,v);
+  $('custom').hidden=true;
+}
+
+function ask(text,action){
+  $('question').textContent=text;
+  $('yes').onclick=()=>{$('confirm').hidden=true;action();};
+  $('confirm').hidden=false;
+}
+function clearAll(){state.players=[];state.sortByScore=false;history=[];show('setup');}
+function newRound(){state.players.forEach(p=>p.score=0);history=[];show('play');}
+function finish(){
+  show('end');
+  if(window.confetti)confetti({particleCount:180,spread:90,origin:{y:.6}});
+}
+function renderEnd(){
+  const list=sorted();
+  const rank=p=>1+list.filter(o=>o.score>p.score).length;
+  const height={1:130,2:100,3:80},color={1:'#facc15',2:'#cbd5e1',3:'#d97706'};
+  $('podium').innerHTML=[list[1],list[0],list[2]].map(p=>{
+    if(!p)return '<div class="spot"></div>';
+    const r=rank(p);
+    return `<div class="spot">${r===1?'👑':''}${avatar(p)}<span class="name">${esc(p.name)}</span><b>${p.score} ptn</b><div class="block" style="height:${height[r]}px;background:${color[r]}">${r}</div></div>`;
+  }).join('');
+  $('rest').innerHTML=list.slice(3).map(p=>`<div class="card row"><b>${rank(p)}.</b>${avatar(p)}<span class="name">${esc(p.name)}</span><b>${p.score} ptn</b></div>`).join('');
+}
+
+show(state.currentScreen);
+</script>
+</body>
+</html>
